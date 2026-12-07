@@ -37,10 +37,10 @@ The presets measured:
 | --- | ---: | ---: | --- | ---: |
 | `fast` | 512 | 0.92 | Kaiser(30) | 71.83% (`f32`), 97.69% (`f64`) |
 | `good` | 2304 | 0.975 | Kaiser(30) | 99.26% |
-| `high` | 7056 | 0.996 | Kaiser(34), alias floor 0 dB | 99.86% |
-| `high+dd` | `high` in `DoubleDouble` | | | 99.92% |
+| `high` | 7056 | 0.995 | Kaiser(30), alias floor -2 dB | 99.79% |
+| `high+dd` | `high` in `DoubleDouble` | | | 99.85% |
 
-`high+dd` requires the `high_precision` feature.
+`high+dd` requires the `high_precision` feature. The `high` scores are from a local run of the October 2026 HydrogenAudio test scripts, which penalize foldback; the other scores predate them.
 
 ## Use-case suitability
 

@@ -15,6 +15,7 @@ mod planar_resampler;
 mod planar_vecs;
 mod realtime;
 mod spectral;
+mod speed;
 mod taper;
 mod window;
 
@@ -25,7 +26,7 @@ mod high_precision;
 pub use high_precision::{DoubleDouble, F128, F256};
 
 pub use as_channels::{AsChannels, AsChannelsMut};
-pub use config::{AliasFloor, Config, PRESET_FAST, PRESET_GOOD, PRESET_HIGH};
+pub use config::{AliasFloor, ChunkGeometry, Config, PRESET_FAST, PRESET_GOOD, PRESET_HIGH};
 pub use dsp_float::Sample;
 pub use error::Error;
 pub use extrapolation::Extrapolation;
@@ -35,6 +36,7 @@ pub use planar_vecs::PlanarVecs;
 pub use realtime::RealtimeResampler;
 pub use realtime::SamplesLeftInSpan;
 pub use realtime::SpanSamples;
+pub use speed::Speed;
 pub use taper::TaperType;
 
 #[cfg(test)]

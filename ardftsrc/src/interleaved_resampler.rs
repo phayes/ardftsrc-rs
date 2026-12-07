@@ -113,7 +113,7 @@ where
     #[must_use]
     #[inline]
     pub fn expected_output_size(&self, input_size: usize) -> usize {
-        (input_size * self.config.output_sample_rate).div_ceil(self.config.input_sample_rate)
+        self.config.output_size_for_input(input_size)
     }
 
     /// Resamples a complete interleaved input buffer and returns all output samples.
@@ -321,11 +321,12 @@ where
         Ok(())
     }
 
-    /// Returns true when rates match and no FFT-domain processing has been requested.
+    /// Returns whether samples can pass through unchanged: the combined rates and speed
+    /// produce a 1:1 frame ratio, and phase rotation is disabled.
     #[inline]
     fn is_passthrough(&self) -> bool {
-        self.config.input_sample_rate == self.config.output_sample_rate
-            && (self.config.phase == 0.0 || self.config.phase_intensity == 0.0)
+        self.config.is_unit_ratio()
+            &&(self.config.phase == 0.0 || self.config.phase_intensity == 0.0)
     }
 
     /// Sets previous-track context.

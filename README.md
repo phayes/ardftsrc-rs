@@ -261,7 +261,7 @@ let config = ardftsrc::PRESET_GOOD
 | ----------------------------------------------------------------------------------------- | -------: | --------: | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [`PRESET_FAST`](https://docs.rs/ardftsrc/latest/ardftsrc/constant.PRESET_FAST.html)       |    `512` |   `0.920` | Fast preset for realtime workloads.        | [f64](https://github.com/phayes/ardftsrc-rs/blob/master/reports/report_fast.md), [f32](https://github.com/phayes/ardftsrc-rs/blob/master/reports/report_fast_f32.md), [HA-f64](https://src.hydrogenaudio.org/compareresults?id1=072838ff-9072-46d3-aca3-ebe6f765f2dd&id2=0), [HA-f32](https://src.hydrogenaudio.org/compareresults?id1=4b0b2ab6-5a10-4f5a-80fa-81e3d131269d&id2=0) |
 | [`PRESET_GOOD`](https://docs.rs/ardftsrc/latest/ardftsrc/constant.PRESET_GOOD.html) †       |   `2304` |   `0.975` | Balanced preset for realtime quality.      | [f64](https://github.com/phayes/ardftsrc-rs/blob/master/reports/report_good.md), [HA-f64](https://src.hydrogenaudio.org/compareresults?id1=607244af-95ac-4005-a745-cff648b9298f&id2=0) |
-| [`PRESET_HIGH`](https://docs.rs/ardftsrc/latest/ardftsrc/constant.PRESET_HIGH.html)       |   `7056` |   `0.996` | High quality for realtime or offline use.  | [f64](https://github.com/phayes/ardftsrc-rs/blob/master/reports/report_high.md), [HA-f64](https://src.hydrogenaudio.org/compareresults?id1=25aa9380-2193-44d1-a452-1b9b488f9735&id2=0), [HA-f64-dd](https://src.hydrogenaudio.org/compareresults?id1=b91d0f01-0e50-4967-90f4-68a86faa2312&id2=0) |
+| [`PRESET_HIGH`](https://docs.rs/ardftsrc/latest/ardftsrc/constant.PRESET_HIGH.html)       |   `7056` |   `0.995` | High quality for realtime or offline use.  | [f64](https://github.com/phayes/ardftsrc-rs/blob/master/reports/report_high.md) |
 
 See [PERFORMANCE.md](https://github.com/phayes/ardftsrc-rs/blob/master/PERFORMANCE.md) for throughput, latency, and which presets suit realtime monitoring, playback, and offline use.
 
@@ -305,11 +305,14 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release
 ./target/release/ardftsrc-rs --input in.wav --output out.flac --output-rate 48000 --preset good --f32
 ./target/release/ardftsrc-rs --input in.wav --output out.flac --output-rate 48000 --preset high \
     --taper-type beta_cdf --alpha 10 --beta 10 --dd --decimate --phase -0.5
+./target/release/ardftsrc-rs --input in.wav --output out.wav --speed 0.98 --preset high
 ```
+
+`--speed` changes playback speed, changing pitch and duration together (see [`Config::with_speed`](https://docs.rs/ardftsrc/latest/ardftsrc/struct.Config.html#method.with_speed)). It accepts a decimal such as `0.9809549` or a fraction such as `49/50`, and uses the value exactly. With `--speed`, `--output-rate` is optional and defaults to the input's rate. If the speed makes processing chunks very large, the CLI prints a warning but still converts; use fewer digits to make it fast again.
 
 ### Taper profiles
 
-`--taper-type` selects the cutoff transition. Omitting it keeps the selected preset's taper. `PRESET_GOOD`, which is also the `Config` default, and `PRESET_FAST` use `kaiser` with beta `30`. `PRESET_HIGH` uses `kaiser` with beta `34`, and an alias floor of `0` dB.
+`--taper-type` selects the cutoff transition. Omitting it keeps the selected preset's taper. Every preset uses `kaiser` with beta `30`; `PRESET_GOOD` is also the `Config` default. `PRESET_HIGH` adds an alias floor of `-2` dB.
 
 | Taper | Parameters | Description |
 | --- | --- | --- |
@@ -317,7 +320,7 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release
 | `planck` | — | Planck taper. |
 | `tanh` | `--alpha` (default `3`) | Endpoint-normalized hyperbolic tangent. |
 | `beta_cdf` (`beta-cdf`) | `--alpha` (default `10`), `--beta` (default `10`) | Beta cumulative distribution. Passing `--taper-type beta_cdf` without `--alpha` or `--beta` uses `10` and `10`. Equal `alpha` and `beta` are symmetric. |
-| `kaiser` | `--beta` (default `30`) | Cumulative distribution of a Kaiser window, integrated exactly. Exactly amplitude-complementary (−6 dB at the transition midpoint). `PRESET_GOOD` and `PRESET_FAST` use beta `30`; `PRESET_HIGH` uses beta `34`. |
+| `kaiser` | `--beta` (default `30`) | Cumulative distribution of a Kaiser window, integrated exactly. Exactly amplitude-complementary (−6 dB at the transition midpoint). Every preset uses beta `30`. |
 
 Higher `alpha` (or `kaiser`'s `--beta`) makes the transition steeper. `alpha` and `beta` must be finite and greater than zero. For `kaiser`, `--beta` is the Kaiser window's beta (as in MATLAB and SciPy; beta = π × alpha), at most `300`.
 

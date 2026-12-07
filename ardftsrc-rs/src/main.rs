@@ -1,4 +1,6 @@
-use ardftsrc::{AliasFloor, Config, PRESET_FAST, PRESET_GOOD, PRESET_HIGH, PlanarResampler, PlanarVecs, TaperType};
+use ardftsrc::{
+    AliasFloor, Config, PRESET_FAST, PRESET_GOOD, PRESET_HIGH, PlanarResampler, PlanarVecs, Speed, TaperType,
+};
 use clap::{ArgGroup, Parser, ValueEnum};
 use flac_codec::encode::{FlacChannelWriter, Options as FlacOptions};
 use i24::i24;
@@ -28,6 +30,10 @@ const DEFAULT_BETA_CDF_ALPHA: f32 = 10.0;
 const DEFAULT_BETA_CDF_BETA: f32 = 10.0;
 const DEFAULT_KAISER_BETA: f32 = 30.0;
 const DEFAULT_ALLOW_ALIASING_DB: f32 = -3.0;
+
+/// Minimum FFT length considered for a large-chunk warning.
+/// Large transforms can increase processing time and memory use.
+const LARGE_FFT_WARNING_SIZE: usize = 1 << 20;
 const FLAC_WRITE_CHUNK_FRAMES: usize = 32768;
 const MAX_F32_QUALITY: usize = 8192;
 
@@ -37,7 +43,8 @@ enum PresetArg {
     Fast,
     /// Balanced quality/speed preset (quality = 2304, bandwidth = 0.975, kaiser beta = 30).
     Good,
-    /// High quality preset for offline or quality-sensitive use (quality = 7056, bandwidth = 0.996, kaiser beta = 34, alias floor = 0 dB).
+    /// High-quality preset for offline or quality-sensitive use (quality = 7056,
+    /// bandwidth = 0.995, kaiser beta = 30, alias floor = -2 dB).
     High,
 }
 
@@ -123,9 +130,14 @@ struct Args {
     #[arg(long = "output", required = true)]
     output: Vec<PathBuf>,
 
-    /// Target sample rate in Hz.
-    #[arg(long = "output-rate")]
-    output_rate: usize,
+    /// Output sample rate in Hz. With --speed, defaults to the input sample rate; otherwise required.
+    #[arg(long = "output-rate", required_unless_present = "speed")]
+    output_rate: Option<usize>,
+
+    /// Playback speed as an exact decimal (0.98) or fraction (49/50).
+    /// Above 1 plays faster and raises pitch; below 1 plays slower and lowers pitch.
+    #[arg(long)]
+    speed: Option<Speed>,
 
     /// Resampler quality preset.
     #[arg(long, value_enum, default_value_t = PresetArg::High)]
@@ -411,10 +423,10 @@ fn process_and_write_all_groups<T: ProcessingSample>(
 }
 
 fn process_batch_group<T: ProcessingSample>(args: &Args, group: Vec<InputJob<T>>) -> Result<(), Box<dyn Error>> {
-    let output_rate_hz = args.output_rate as u32;
     let out_format = args.out_format;
     let first = group.first().ok_or("batch group cannot be empty")?;
     let config = build_config(args, first.track.input_rate_hz, first.track.channels)?;
+    let output_rate_hz = u32::try_from(config.output_sample_rate).map_err(|_| "output rate does not fit in 32 bits")?;
 
     let mut metadata = Vec::with_capacity(group.len());
     let mut inputs = Vec::with_capacity(group.len());
@@ -510,7 +522,7 @@ fn validate_args(args: &Args) -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
-    if args.output_rate == 0 {
+    if args.output_rate == Some(0) {
         return Err("--output-rate must be greater than zero".into());
     }
     for path in &args.input {
@@ -624,8 +636,9 @@ fn preset_config(preset: PresetArg) -> Config {
 fn build_config(args: &Args, input_sample_rate: usize, channels: usize) -> Result<Config, Box<dyn Error>> {
     let mut config = preset_config(args.preset)
         .with_input_rate(input_sample_rate)
-        .with_output_rate(args.output_rate)
-        .with_channels(channels);
+        .with_output_rate(args.output_rate.unwrap_or(input_sample_rate))
+        .with_channels(channels)
+        .with_speed(args.speed.unwrap_or_default());
 
     if let Some(quality) = args.quality {
         config.quality = quality;
@@ -670,7 +683,34 @@ fn build_config(args: &Args, input_sample_rate: usize, channels: usize) -> Resul
     }
 
     config.validate()?;
+    warn_if_large_chunks(&config)?;
     Ok(config)
+}
+
+/// Warns on stderr when speed increases FFT sizes enough to make processing costly.
+///
+/// The largest FFT must exceed both `LARGE_FFT_WARNING_SIZE` and four times the size
+/// at normal speed with the same rates and quality. Reports chunk duration to help
+/// explain the buffering cost; the warning does not prevent processing.
+fn warn_if_large_chunks(config: &Config) -> Result<(), Box<dyn Error>> {
+    let geometry = config.chunk_geometry()?;
+    let unit_speed_geometry = config.clone().with_speed(Speed::ONE).chunk_geometry()?;
+    let threshold = LARGE_FFT_WARNING_SIZE.max(4 * unit_speed_geometry.max_fft_size());
+    if geometry.max_fft_size() <= threshold {
+        return Ok(());
+    }
+
+    let chunk_seconds = geometry.input_chunk_frames as f64 / config.input_sample_rate as f64;
+    eprintln!(
+        "warning: {} Hz -> {} Hz at speed {} needs {}-point FFTs ({:.1} s of audio per chunk); \
+         this is slow and memory-hungry. A speed with fewer digits gives much smaller chunks.",
+        config.input_sample_rate,
+        config.output_sample_rate,
+        config.speed,
+        geometry.max_fft_size(),
+        chunk_seconds,
+    );
+    Ok(())
 }
 
 /// Sample type the resampler runs in, selected by the `precision` flag group.

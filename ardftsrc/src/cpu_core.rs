@@ -228,7 +228,8 @@ where
     /// Returns the ceil-rounded number of output samples expected for `input_samples`.
     #[inline]
     pub(crate) fn output_sample_count_for_input(&self, input_samples: usize) -> usize {
-        (input_samples * self.derived.output_sample_rate).div_ceil(self.derived.input_sample_rate)
+        let output = (input_samples as u128 * self.derived.ratio_output as u128).div_ceil(self.derived.ratio_input as u128);
+        usize::try_from(output).unwrap_or(usize::MAX)
     }
 
     /// Output samples needed for a complete input length.
@@ -494,10 +495,11 @@ where
         Ok((src_start, written_samples))
     }
 
-    /// Returns true when rates match and no FFT-domain processing has been requested.
+    /// Returns whether samples can pass through unchanged: the combined rates and speed
+    /// produce a 1:1 frame ratio, and phase rotation is disabled.
     #[inline]
     fn is_passthrough(&self) -> bool {
-        self.derived.input_sample_rate == self.derived.output_sample_rate && !self.derived.spectral.phase_enabled
+        self.derived.ratio_input == self.derived.ratio_output && !self.derived.spectral.phase_enabled
     }
 
     /// Normalizes empty edge context vectors to `None`.

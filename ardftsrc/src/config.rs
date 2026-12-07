@@ -2,6 +2,7 @@ use crate::TaperType;
 use crate::dsp_float::DspFloat;
 use crate::extrapolation::Extrapolation;
 use crate::spectral::SpectralPlan;
+use crate::speed::Speed;
 
 /// Low-latency, lower-quality preset.
 ///
@@ -79,31 +80,34 @@ pub const PRESET_GOOD: Config = Config {
     ..Config::DEFAULT
 };
 
-/// High quality preset suitable for realtime applications where quality is critical, or for offline processing.
+/// High-quality preset for real-time applications where sound quality is critical, or for
+/// offline processing.
 ///
-/// The alias floor is `0` dB, so the transition is centred on the lower Nyquist: only content in the
-/// top ~0.4% of the band folds back, at -6 dB or less.
+/// This preset preserves frequencies up to 99.5% of the lower input/output Nyquist frequency. It
+/// permits limited aliasing only within the filter's quiet transition region, at least 2 dB below
+/// full level. The HydrogenAudio test suite does not flag this preset for foldback because most of
+/// that transition remains below the output Nyquist frequency.
 ///
 /// Quality reports: [f64](https://github.com/phayes/ardftsrc-rs/blob/master/reports/report_high.md).
 ///
-/// **[HydrogenAudio Test Suite (f64)](https://src.hydrogenaudio.org/compareresults?id1=25aa9380-2193-44d1-a452-1b9b488f9735&id2=0)**
-/// - Overall Score: 99.86%
-/// - Spectrogram Score: 99.66%
+/// **HydrogenAudio Test Suite (f64), local run of the October 2026 test scripts**
+/// - Overall Score: 99.79%
+/// - Spectrogram Score: 99.61%
 /// - Aliasing Score: 100%
-/// - Nyquist Filter Score: 100%
+/// - Nyquist Filter Score: 99.75%
 /// - Intermodulation Distortion Score: 100%
-/// - Impulse Frequency Score: 99.57%
-/// - Pre-ringing Score: 17.74%
+/// - Impulse Frequency Score: 99.56%
+/// - Pre-ringing Score: 17.75%
 /// - Gapless Sine Score: 100%
 ///
-/// **[HydrogenAudio Test Suite (`DoubleDouble`)](https://src.hydrogenaudio.org/compareresults?id1=b91d0f01-0e50-4967-90f4-68a86faa2312&id2=0)**
-/// - Overall Score: 99.92%
-/// - Spectrogram Score: 99.66%
+/// **HydrogenAudio Test Suite (`DoubleDouble`), local run of the October 2026 test scripts**
+/// - Overall Score: 99.85%
+/// - Spectrogram Score: 99.61%
 /// - Aliasing Score: 100%
-/// - Nyquist Filter Score: 100%
+/// - Nyquist Filter Score: 99.75%
 /// - Intermodulation Distortion Score: 100%
 /// - Impulse Frequency Score: 100%
-/// - Pre-ringing Score: 17.74%
+/// - Pre-ringing Score: 17.75%
 /// - Gapless Sine Score: 100%
 ///
 /// # Example
@@ -118,9 +122,9 @@ pub const PRESET_HIGH: Config = Config {
     output_sample_rate: 0,
     channels: 0,
     quality: 7056,
-    bandwidth: 0.996,
-    taper_type: TaperType::Kaiser(34.0),
-    alias_floor: AliasFloor::Decibels(0.0),
+    bandwidth: 0.995,
+    taper_type: TaperType::Kaiser(30.0),
+    alias_floor: AliasFloor::Decibels(-2.0),
     ..Config::DEFAULT
 };
 
@@ -163,6 +167,12 @@ pub struct Config {
 
     /// Number of interleaved audio channels.
     pub channels: usize,
+
+    /// Playback speed, changing pitch and duration together while keeping the output sample rate.
+    ///
+    /// Defaults to [`Speed::ONE`]. Values above `1` play faster and higher; values below `1`
+    /// play slower and lower. See [`Speed`] for examples and chunk-size considerations.
+    pub speed: Speed,
 
     /// Set the overall "quality" of the resampler.
     ///  
@@ -292,6 +302,7 @@ impl Config {
         input_sample_rate: 0,
         output_sample_rate: 0,
         channels: 2,
+        speed: Speed::ONE,
         quality: 2304,
         bandwidth: 0.975,
         taper_type: TaperType::Kaiser(30.0),
@@ -333,6 +344,28 @@ impl Config {
     #[must_use]
     pub fn with_channels(mut self, channels: usize) -> Self {
         self.channels = channels;
+        self
+    }
+
+    /// Sets playback speed, changing pitch and duration together.
+    ///
+    /// Values above `1` play faster and higher; values below `1` play slower and lower.
+    /// The configured output sample rate stays the same. Fractions with large terms can
+    /// increase memory use and streaming delay; check [`Config::chunk_geometry`] before
+    /// creating the resampler. See [`Speed`] for approximation and precision guidance.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use ardftsrc::{Config, Speed};
+    ///
+    /// // Play 2% slower with lower pitch, converting 44.1 kHz input to 48 kHz output.
+    /// let config = Config::new(44_100, 48_000, 2).with_speed(Speed::new(49, 50)?);
+    /// # Ok::<(), ardftsrc::Error>(())
+    /// ```
+    #[must_use]
+    pub fn with_speed(mut self, speed: Speed) -> Self {
+        self.speed = speed;
         self
     }
 
@@ -541,7 +574,138 @@ impl Config {
         // Validate the taper type
         self.taper_type.validate()?;
 
+        // Check that the combined sample rates and speed allow chunk sizes the resampler can use.
+        self.geometry()?;
+
         Ok(())
+    }
+
+    /// Returns processing block sizes without allocating a resampler or its audio buffers.
+    ///
+    /// A chunk is a block of audio processed at once; an FFT is the frequency transform
+    /// used to process it. Larger chunks and FFTs require more memory and can increase
+    /// streaming delay, especially when [`Speed`] has a large numerator or denominator.
+    /// Per-channel FFT memory grows with [`ChunkGeometry::max_fft_size`]. Divide
+    /// [`ChunkGeometry::input_chunk_frames`] by the input sample rate to find the amount
+    /// of input audio in a chunk, in seconds.
+    ///
+    /// Use this to compare configurations, including speeds chosen with [`Speed::approximate`].
+    /// It reports sizes, not whether enough memory is available to allocate the resampler.
+    /// Returns the same errors as [`Config::validate`].
+    pub fn chunk_geometry(&self) -> Result<ChunkGeometry, Error> {
+        self.validate()?;
+        let geometry = self.geometry()?;
+        Ok(ChunkGeometry {
+            input_chunk_frames: geometry.raw_input_chunk_frames,
+            output_chunk_frames: geometry.output_chunk_frames,
+            input_fft_size: geometry.input_chunk_frames * 2,
+            output_fft_size: geometry.output_chunk_frames * 2,
+            decimation_stages: geometry.decimation_stages,
+        })
+    }
+
+    /// Returns the input-to-output frame ratio, including playback speed, in lowest terms.
+    ///
+    /// The ratio is `input_rate * speed.num : output_rate * speed.den`.
+    /// Returns [`Error::RatioTooLarge`] if a reduced term does not fit in `usize`.
+    fn rate_ratio(&self) -> Result<(usize, usize), Error> {
+        let input = self.input_sample_rate as u128 * u128::from(self.speed.num());
+        let output = self.output_sample_rate as u128 * u128::from(self.speed.den());
+        let divisor = gcd_u128(input, output);
+        let input = usize::try_from(input / divisor).map_err(|_| Error::RatioTooLarge)?;
+        let output = usize::try_from(output / divisor).map_err(|_| Error::RatioTooLarge)?;
+        Ok((input, output))
+    }
+
+    /// Returns whether the sample rates and speed produce one output frame per input frame.
+    ///
+    /// This also holds when a speed change exactly offsets a sample-rate change.
+    #[inline]
+    pub(crate) fn is_unit_ratio(&self) -> bool {
+        self.input_sample_rate as u128 * u128::from(self.speed.num())
+            == self.output_sample_rate as u128 * u128::from(self.speed.den())
+    }
+
+    /// Estimates output length from the sample rates and speed, rounding up to a whole unit.
+    ///
+    /// Use frames for both lengths, or samples for both lengths. Returns `usize::MAX` if the
+    /// calculation overflows or the result exceeds `usize::MAX`.
+    #[inline]
+    pub(crate) fn output_size_for_input(&self, input_size: usize) -> usize {
+        // Cancel shared factors before multiplication to avoid overflow from unreduced terms.
+        let input = self.input_sample_rate as u128 * u128::from(self.speed.num());
+        let output = self.output_sample_rate as u128 * u128::from(self.speed.den());
+        let divisor = gcd_u128(input, output);
+        let (input, output) = (input / divisor, output / divisor);
+        match (input_size as u128).checked_mul(output) {
+            Some(numerator) => usize::try_from(numerator.div_ceil(input)).unwrap_or(usize::MAX),
+            None => usize::MAX,
+        }
+    }
+
+    /// Estimates how many input frames are needed per output frame, including speed.
+    ///
+    /// Used to pace input consumption; floating-point rounding makes it unsuitable for exact lengths.
+    #[inline]
+    pub(crate) fn input_frames_per_output_frame(&self) -> f64 {
+        (self.input_sample_rate as f64 * self.speed.num() as f64)
+            / (self.output_sample_rate as f64 * self.speed.den() as f64)
+    }
+
+    /// Calculates processing block sizes from the sample rates, speed, quality, and decimation setting.
+    ///
+    /// Requires non-zero sample rates and quality. Returns [`Error::RatioTooLarge`] if the
+    /// ratio or block sizes exceed the limits checked here.
+    fn geometry(&self) -> Result<Geometry, Error> {
+        let (ratio_input, ratio_output) = self.rate_ratio()?;
+
+        // Each preliminary decimation stage halves the number of input frames. Multiply
+        // the output ratio term instead of dividing the input term to preserve odd ratios exactly.
+        let decimation_stages = if self.decimate {
+            crate::decimate::decimation_stage_count(ratio_input, ratio_output)
+        } else {
+            0
+        };
+        let decimated_output = ratio_output
+            .checked_mul(1 << decimation_stages)
+            .ok_or(Error::RatioTooLarge)?;
+        let common_divisor = gcd(ratio_input, decimated_output);
+        let mut input_chunk_frames = ratio_input / common_divisor;
+        let mut output_chunk_frames = decimated_output / common_divisor;
+
+        // Grow both chunks by the same factor to meet the requested quality while preserving
+        // their ratio. Limit the factor so processing sizes fit within the supported integer
+        // ranges, and use an even factor to keep both chunk lengths even.
+        let denominator = input_chunk_frames.min(output_chunk_frames);
+        let max_chunk_frames = input_chunk_frames
+            .max(output_chunk_frames)
+            .checked_mul(2)
+            .ok_or(Error::RatioTooLarge)?;
+        let raw_input_frames_per_factor = input_chunk_frames
+            .checked_mul(1 << decimation_stages)
+            .ok_or(Error::RatioTooLarge)?;
+        let max_factor = (i32::MAX as usize / max_chunk_frames).min(usize::MAX / raw_input_frames_per_factor);
+        let mut factor = self.quality.div_ceil(denominator).min(max_factor);
+        factor += factor & 1;
+        if factor > max_factor {
+            // Rounding up exceeded the size limit; use the largest allowed even factor.
+            factor = max_factor & !1;
+        }
+        if factor == 0 {
+            return Err(Error::RatioTooLarge);
+        }
+        input_chunk_frames *= factor;
+        output_chunk_frames *= factor;
+        let raw_input_chunk_frames = raw_input_frames_per_factor * factor;
+
+        Ok(Geometry {
+            ratio_input,
+            ratio_output,
+            decimation_stages,
+            input_chunk_frames,
+            output_chunk_frames,
+            raw_input_chunk_frames,
+        })
     }
 
     /// Computes derived FFT/chunk geometry from validated user configuration.
@@ -559,8 +723,65 @@ impl Config {
             return Err(Error::QualityTooHighForF32);
         }
 
-        Ok(DerivedConfig::from_config(self))
+        DerivedConfig::from_config(self)
     }
+}
+
+/// Processing block sizes for a [`Config`], returned by [`Config::chunk_geometry`].
+///
+/// Use these sizes to assess memory use and buffering before creating a resampler.
+/// A frame contains one sample per channel; frame counts do not depend on channel count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ChunkGeometry {
+    /// Input frames in a full processing chunk, before any decimation.
+    ///
+    /// Larger chunks require more input buffering and can delay streaming output.
+    pub input_chunk_frames: usize,
+
+    /// Output frames in a full processing chunk, after resampling and speed adjustment.
+    pub output_chunk_frames: usize,
+
+    /// Number of samples per channel in the input frequency transform (FFT).
+    ///
+    /// This is twice the input chunk length after decimation. With preliminary decimation
+    /// stages, it can be less than twice `input_chunk_frames`.
+    pub input_fft_size: usize,
+
+    /// Number of samples per channel in the output FFT: twice `output_chunk_frames`.
+    pub output_fft_size: usize,
+
+    /// Number of preliminary stages that each halve the input frame count.
+    ///
+    /// Zero unless [`Config::decimate`] is enabled and the combined rates and speed
+    /// call for enough downsampling.
+    pub decimation_stages: usize,
+}
+
+impl ChunkGeometry {
+    /// Returns the larger input or output FFT length.
+    ///
+    /// Per-channel FFT memory use grows in proportion to this size.
+    #[must_use]
+    pub fn max_fft_size(&self) -> usize {
+        self.input_fft_size.max(self.output_fft_size)
+    }
+}
+
+/// Block sizes and frame ratios used for both size inspection and resampler construction.
+struct Geometry {
+    /// Input term of the reduced frame ratio, including speed and before decimation.
+    ratio_input: usize,
+    /// Output term paired with `ratio_input` in the reduced frame ratio.
+    ratio_output: usize,
+    /// Number of input-halving stages before the FFT.
+    decimation_stages: usize,
+    /// Frames supplied to the input FFT per chunk, after decimation.
+    input_chunk_frames: usize,
+    /// Frames produced per full output chunk.
+    output_chunk_frames: usize,
+    /// Frames supplied by the caller per full chunk, before decimation.
+    raw_input_chunk_frames: usize,
 }
 
 impl Default for Config {
@@ -571,8 +792,10 @@ impl Default for Config {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DerivedConfig<T> {
-    pub(crate) input_sample_rate: usize,
-    pub(crate) output_sample_rate: usize,
+    /// Input term of the reduced frame ratio, including speed and before any decimation.
+    pub(crate) ratio_input: usize,
+    /// Output term paired with `ratio_input`; together they determine output lengths.
+    pub(crate) ratio_output: usize,
     pub(crate) input_chunk_frames: usize,
     pub(crate) output_chunk_frames: usize,
     pub(crate) input_fft_size: usize,
@@ -608,31 +831,20 @@ impl<T> DerivedConfig<T>
 where
     T: DspFloat,
 {
-    /// Expands user-facing configuration into internal chunk/FFT dimensions.
+    /// Builds processing dimensions and filters from a validated configuration.
     ///
-    /// Returns a fully populated [`DerivedConfig`] with rate-reduced chunk sizes and offsets.
-    fn from_config(config: &Config) -> Self {
-        let decimation_stages = if config.decimate {
-            crate::decimate::decimation_stage_count(config.input_sample_rate, config.output_sample_rate)
-        } else {
-            0
-        };
-        // FFT geometry is derived from the *decimated* working rate; `input_sample_rate` below
-        // keeps reporting the true (raw, pre-decimation) rate, since that's the domain callers
-        // and `is_passthrough()` operate in.
-        let effective_input_rate = config.input_sample_rate >> decimation_stages;
-
-        let common_divisor = gcd(effective_input_rate, config.output_sample_rate);
-        let mut input_chunk_frames = effective_input_rate / common_divisor;
-        let mut output_chunk_frames = config.output_sample_rate / common_divisor;
-
-        let denominator = input_chunk_frames.min(output_chunk_frames);
-        let max_chunk_frames = 2 * input_chunk_frames.max(output_chunk_frames);
-        let max_factor = i32::MAX as usize / max_chunk_frames;
-        let mut factor = config.quality.div_ceil(denominator).min(max_factor);
-        factor += factor & 1;
-        input_chunk_frames *= factor;
-        output_chunk_frames *= factor;
+    /// Keeps the original input-to-output frame ratio alongside the FFT sizes after decimation.
+    fn from_config(config: &Config) -> Result<Self, Error> {
+        // FFT sizes describe audio after any preliminary decimation. The frame ratio
+        // still describes the caller's original input, for output sizing and passthrough checks.
+        let Geometry {
+            ratio_input,
+            ratio_output,
+            decimation_stages,
+            input_chunk_frames,
+            output_chunk_frames,
+            ..
+        } = config.geometry()?;
 
         let input_fft_size = input_chunk_frames * 2;
         let output_fft_size = output_chunk_frames * 2;
@@ -651,11 +863,13 @@ where
         // (pre-decimation) rate ratio, is generally fractional. Startup trimming can only drop
         // whole samples, so it rounds up and the FFT stage delays the output by the remainder.
         let raw_decimator_delay = crate::decimate::raw_group_delay(decimation_stages, decimation_taps.len());
-        let scaled_decimator_delay = raw_decimator_delay * config.output_sample_rate;
-        let decimator_output_delay = scaled_decimator_delay.div_ceil(config.input_sample_rate);
-        let decimator_delay_remainder = (decimator_output_delay * config.input_sample_rate - scaled_decimator_delay)
+        // Use u128 for this product: an exact speed can leave large terms even after ratio reduction.
+        let scaled_decimator_delay = raw_decimator_delay as u128 * ratio_output as u128;
+        let decimator_output_delay = scaled_decimator_delay.div_ceil(ratio_input as u128);
+        let decimator_delay_remainder = (decimator_output_delay * ratio_input as u128 - scaled_decimator_delay)
             as f64
-            / config.input_sample_rate as f64;
+            / ratio_input as f64;
+        let decimator_output_delay = usize::try_from(decimator_output_delay).map_err(|_| Error::RatioTooLarge)?;
 
         let spectral = SpectralPlan::new(
             input_chunk_frames,
@@ -668,9 +882,9 @@ where
             decimator_delay_remainder,
         );
 
-        Self {
-            input_sample_rate: config.input_sample_rate,
-            output_sample_rate: config.output_sample_rate,
+        Ok(Self {
+            ratio_input,
+            ratio_output,
             input_chunk_frames,
             output_chunk_frames,
             input_fft_size,
@@ -682,7 +896,7 @@ where
             decimation_taps,
             decimator_output_delay,
             extrapolation: config.extrapolation,
-        }
+        })
     }
 }
 
@@ -691,6 +905,13 @@ fn gcd(mut a: usize, mut b: usize) -> usize {
         let remainder = a % b;
         a = b;
         b = remainder;
+    }
+    a
+}
+
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
     }
     a
 }
@@ -704,8 +925,8 @@ mod tests {
         let config = Config::new(44_100, 48_000, 2);
         let derived = config.derive_config::<f32>().unwrap();
 
-        assert_eq!(derived.input_sample_rate, 44_100);
-        assert_eq!(derived.output_sample_rate, 48_000);
+        assert_eq!(derived.ratio_input, 147);
+        assert_eq!(derived.ratio_output, 160);
         assert_eq!(derived.input_chunk_frames, 2352);
         assert_eq!(derived.output_chunk_frames, 2560);
         assert_eq!(derived.input_fft_size, 4704);
@@ -721,8 +942,8 @@ mod tests {
         let config = Config::new(44_100, 96_000, 2);
         let derived = config.derive_config::<f32>().unwrap();
 
-        assert_eq!(derived.input_sample_rate, 44_100);
-        assert_eq!(derived.output_sample_rate, 96_000);
+        assert_eq!(derived.ratio_input, 147);
+        assert_eq!(derived.ratio_output, 320);
         assert_eq!(derived.input_chunk_frames, 2352);
         assert_eq!(derived.output_chunk_frames, 5120);
         assert_eq!(derived.input_fft_size, 4704);

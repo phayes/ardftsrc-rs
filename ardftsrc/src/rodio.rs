@@ -78,7 +78,7 @@ where
     fn new_typed(inner: S, config: Config) -> Result<Self, Error> {
         let fast_start = config.rodio_fast_start;
         let resampler = RealtimeResampler::new(config.clone())?;
-        let span_ratio = resampler.input_sample_rate() as f64 / resampler.output_sample_rate() as f64;
+        let span_ratio = span_ratio(&resampler, &config);
 
         #[cfg(feature = "tracing")]
         tracing::trace!(
@@ -112,7 +112,7 @@ where
     }
 
     fn set_span_ratio(&mut self) {
-        self.span_ratio = self.resampler.input_sample_rate() as f64 / self.resampler.output_sample_rate() as f64;
+        self.span_ratio = span_ratio(&self.resampler, &self.config);
     }
 
     fn maybe_new_input_span(&mut self) -> bool {
@@ -287,6 +287,17 @@ where
     }
 }
 
+/// Estimates input frames consumed per output frame using the current span's sample rates
+/// and the configured playback speed. Used to pace reads from the source.
+fn span_ratio<T>(resampler: &RealtimeResampler<T>, config: &Config) -> f64
+where
+    T: Float + FftNum,
+{
+    Config::new(resampler.input_sample_rate(), resampler.output_sample_rate(), 1)
+        .with_speed(config.speed)
+        .input_frames_per_output_frame()
+}
+
 impl<S> RodioResampler<S, f64>
 where
     S: rodio::Source,
@@ -349,11 +360,13 @@ where
 
     fn total_duration(&self) -> Option<core::time::Duration> {
         self.inner.total_duration().map(|inner_duration| {
-            if self.config.rodio_fast_start {
+            let input_duration = if self.config.rodio_fast_start {
                 inner_duration
             } else {
                 inner_duration + self.resampler.estimate_priming_duration()
-            }
+            };
+            // Divide by speed to report playback duration: twice the speed takes half the time.
+            input_duration.div_f64(self.config.speed.as_f64())
         })
     }
 
@@ -389,7 +402,9 @@ where
     }
 
     fn try_seek(&mut self, time: core::time::Duration) -> Result<(), rodio::source::SeekError> {
-        self.inner.try_seek(time)?;
+        // Convert the requested playback position to a source position. At speed 2,
+        // seeking to 0.5 seconds of playback seeks to 1 second in the source.
+        self.inner.try_seek(time.mul_f64(self.config.speed.as_f64()))?;
         self.reset();
         Ok(())
     }
@@ -868,6 +883,80 @@ mod tests {
             excess <= lead + 1152,
             "consumed {excess} input frames beyond the resampling ratio; expected at most the priming lead ({lead}) plus one packet"
         );
+    }
+
+    #[test]
+    fn packetized_varispeed_consumes_input_at_the_speed_adjusted_ratio() {
+        // Speed 4/5 plays slower, so each output frame consumes 4/5 as much input.
+        let config = test_config(44_100, 2).with_speed(crate::Speed::new(4, 5).unwrap());
+        let mut resampler =
+            RodioResampler::new(endless_stereo_packets(44_100), config).expect("resampler should construct");
+        assert!((resampler.span_ratio - 44_100.0 * 4.0 / (48_000.0 * 5.0)).abs() < 1e-12);
+        let lead = resampler.resampler.estimate_priming_samples() as i64 / 2;
+
+        let excess = excess_input_frames(&mut resampler, 48_000 * 5);
+        assert!(
+            (-1152..=lead + 1152).contains(&excess),
+            "consumed {excess} input frames beyond the speed-adjusted ratio; expected at most the priming lead ({lead}) plus one packet"
+        );
+    }
+
+    #[test]
+    fn total_duration_and_seek_follow_speed() {
+        let inner = SeekRecorder {
+            total: Some(Duration::from_secs(2)),
+            ..SeekRecorder::default()
+        };
+        let config = test_config(48_000, 1)
+            .with_speed(crate::Speed::new(2, 1).unwrap())
+            .with_rodio_fast_start(true);
+        let resampler = RodioResampler::new(inner, config).expect("resampler should construct");
+        assert_eq!(resampler.total_duration(), Some(Duration::from_secs(1)));
+
+        // Seeking to 0.5 s of output lands 1 s into the source.
+        let config = test_config(48_000, 1).with_speed(crate::Speed::new(2, 1).unwrap());
+        let mut resampler = RodioResampler::new(SeekRecorder::default(), config).expect("resampler should construct");
+        resampler.try_seek(Duration::from_millis(500)).expect("seek should succeed");
+        assert_eq!(resampler.inner.last_seek, Some(Duration::from_secs(1)));
+    }
+
+    /// Test source that emits endless mono silence at 48 kHz and records the last seek position.
+    /// Reports the configured optional duration so tests can check speed-adjusted duration and seeking.
+    #[derive(Default)]
+    struct SeekRecorder {
+        total: Option<Duration>,
+        last_seek: Option<Duration>,
+    }
+
+    impl Iterator for SeekRecorder {
+        type Item = rodio::Sample;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            Some(0.0)
+        }
+    }
+
+    impl Source for SeekRecorder {
+        fn current_span_len(&self) -> Option<usize> {
+            None
+        }
+
+        fn channels(&self) -> NonZero<u16> {
+            NonZero::new(1).unwrap()
+        }
+
+        fn sample_rate(&self) -> NonZero<u32> {
+            NonZero::new(48_000).unwrap()
+        }
+
+        fn total_duration(&self) -> Option<Duration> {
+            self.total
+        }
+
+        fn try_seek(&mut self, time: Duration) -> Result<(), rodio::source::SeekError> {
+            self.last_seek = Some(time);
+            Ok(())
+        }
     }
 
     #[test]

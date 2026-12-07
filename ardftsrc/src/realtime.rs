@@ -1040,6 +1040,7 @@ where
             if span.config().input_sample_rate == config.input_sample_rate
                 && span.config().output_sample_rate == config.output_sample_rate
                 && span.config().channels == config.channels
+                && span.config().speed == config.speed
             {
                 slot.take()
             } else {

@@ -53,6 +53,31 @@ pub enum Error {
     #[error("Kaiser taper beta must be greater than zero and at most {max}, got {0}", max = crate::kaiser::MAX_KAISER_BETA)]
     InvalidKaiserBeta(f32),
 
+    /// The speed numerator or denominator is zero; both must be greater than zero.
+    #[error("speed must have a non-zero numerator and denominator, got {num}/{den}")]
+    InvalidSpeed { num: u64, den: u64 },
+
+    /// The requested approximate speed is zero, negative, infinite, or NaN.
+    /// [`Speed::approximate`](crate::Speed::approximate) requires a finite value greater than zero.
+    #[error("speed must be finite and greater than zero, got {0}")]
+    InvalidSpeedValue(f64),
+
+    /// The fraction-size limit for [`Speed::approximate`](crate::Speed::approximate) is zero.
+    /// Use a `max_term` of at least `1`.
+    #[error("speed approximation bound must be greater than zero")]
+    InvalidSpeedMaxTerm,
+
+    /// The speed text has invalid syntax or needs fraction terms larger than `u64` can hold.
+    /// See [`Speed`](crate::Speed) and its [`FromStr`](std::str::FromStr) implementation for accepted formats.
+    #[error("invalid speed {0:?}: expected a decimal like 0.98 or a fraction like 49/50")]
+    ParseSpeed(String),
+
+    /// The combined sample rates and speed exceed a ratio or processing-size limit.
+    /// Try a speed with smaller fraction terms using [`Speed::approximate`](crate::Speed::approximate),
+    /// then check the sizes with [`Config::chunk_geometry`](crate::Config::chunk_geometry).
+    #[error("sample rates and speed give a chunk size too large to process; use Speed::approximate to simplify the speed")]
+    RatioTooLarge,
+
     /// Wrong channel count.
     #[error("expected {expected} channels, got {actual}")]
     WrongChannelCount { expected: usize, actual: usize },

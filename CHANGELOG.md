@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Varispeed: `Config::with_speed()` takes a `Speed`, an exact fraction, and changes playback speed (pitch and duration together, like SoX `speed`) in the same single resampling pass as any rate conversion. `Speed` parses exactly from decimals (`"0.9809549"`) and fractions (`"49/50"`), and `Speed::approximate()` finds the closest fraction with bounded terms.
+- `Config::chunk_geometry()` reports the chunk and FFT sizes a config will use, without building a resampler, so callers can check the memory and latency cost of a speed or rate pair up front.
+- CLI: `--speed` (decimal or fraction). With it, `--output-rate` is optional and defaults to the input rate. The CLI warns, but still converts, when the speed makes FFTs larger than about a million points.
+
+### Fixed
+
+- With `decimate` enabled, the FFT stage now converts at the exact rate ratio when the input rate is not divisible by `2^stages`. It previously truncated the decimated input rate, which shifted pitch slightly. Rates that divide evenly (all common rates) are unaffected.
+- A rate pair whose chunks cannot fit the FFT size limit now fails with `Error::RatioTooLarge` instead of producing zero-length chunks.
+
+### Changed
+
+- `PRESET_HIGH` is retuned for the October 2026 HydrogenAudio test scripts, which penalize foldback (most of the filter transition above the lower Nyquist). It keeps quality `7056` and moves from bandwidth `0.996`, `Kaiser(34.0)`, alias floor `0` dB to bandwidth `0.995`, `Kaiser(30.0)`, alias floor `-2` dB, so only the top ~0.2% of the band folds back and foldback is no longer flagged. On those tests it scores 99.79% in `f64` (was 99.72% with the foldback penalty) and 99.85% in `DoubleDouble`. Output differs from 0.4.4 for `PRESET_HIGH`; its golden hashes are regenerated.
+
 ## 0.4.4 - 2026-10-14
 
 ### Added

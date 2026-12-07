@@ -57,20 +57,20 @@
     "target_rate": 22050,
     "hashes": {
       "example-pcm16-44k1-stereo.wav": [
-        "008e19b561958eab5ebd8a198b6077ff",
-        "ea7a4480024f732bb09b263e8df8e8f4"
+        "62ac5b70eb0a03598dc3c4e18d7e4864",
+        "2b8b025a1991c52d74b30ea09fa03e73"
       ],
       "gaplesstest_m-f32-96k.wav": [
-        "1424fb035fc3d26300d484ac086c11c8"
+        "ab4b55d62e0b9653ac266eb4cce11bf2"
       ],
       "gaplesstest_s-f32-96k.wav": [
-        "cea41e72dddee32768c15a72dea59cef"
+        "7d86f5b164ab97f6b677dbd91fe605c4"
       ],
       "intermodulation_sine-32bitfloat.wav": [
-        "d5a0dcb698001d073e823a5b7ea63e68"
+        "e67cd734b3b895e2735ab63cac34f4d4"
       ],
       "sweep-f32-96k.wav": [
-        "b8c1bdd7d2d98e82f482016fdc75e58b"
+        "92332b2c80b4c8fd612c9ed2931df965"
       ],
       "sweep-pcm16-22k05.wav": [
         "79eea2c757ee70513a02ebce229451be"
@@ -139,19 +139,19 @@
         "4fe02fe5255bf907d189128006e3ef56"
       ],
       "gaplesstest_m-f32-96k.wav": [
-        "72ee7d307d6622e75499215959776ed0"
+        "cd8440099b92906c87bf97e2d44ff245"
       ],
       "gaplesstest_s-f32-96k.wav": [
-        "039a767be76f71c2c3ab25b1ddc2ac19"
+        "5762784a6d9384b34911790441f04e98"
       ],
       "intermodulation_sine-32bitfloat.wav": [
-        "44d473d97f08ad27b779071cc13afb3d"
+        "a9fc5262b839cff6fce3e6966553cc8b"
       ],
       "sweep-f32-96k.wav": [
-        "96728077b08d9daef2e6b1a82219e3a8"
+        "25ac2d5c5e8c1f4b717917b23c803858"
       ],
       "sweep-pcm16-22k05.wav": [
-        "66e1578f6ac123bd3e8998993d24ef4d"
+        "d17e1d9fd99ca90c8bbba35ebd9df86c"
       ]
     }
   },
@@ -213,23 +213,23 @@
     "target_rate": 48000,
     "hashes": {
       "example-pcm16-44k1-stereo.wav": [
-        "f92a06e4149a8a7e40e9aed989fb9ed4",
-        "7c16873ffbd9a18f6632b4a18e08ca7c"
+        "98fa84ef2363de360b52a722d1987e2b",
+        "c9d0bb1afa32110d0f7fc19ff7a93f0d"
       ],
       "gaplesstest_m-f32-96k.wav": [
-        "a1f35b744b03712fd1131615d08abf8e"
+        "c62ab0596a235db8543eeb6dd241c20b"
       ],
       "gaplesstest_s-f32-96k.wav": [
-        "7b0bfecd95fd9f3f5a29f7316df3ab08"
+        "09d07d43572e7ca6d48b198029994bbe"
       ],
       "intermodulation_sine-32bitfloat.wav": [
-        "aeaa2b77ed3b48e77aa19f5be6486529"
+        "aa658b4a67b0e2cd2a715f53ef498345"
       ],
       "sweep-f32-96k.wav": [
-        "641c64baa8612aacf0448dd92c0e88e0"
+        "896009b0a1feb70545bfab20088a1027"
       ],
       "sweep-pcm16-22k05.wav": [
-        "0afe174a60981401e6e5aeedfa2409e1"
+        "f9e65cd8d595151594d9c43ce12bae86"
       ]
     }
   },
@@ -291,8 +291,8 @@
     "target_rate": 96000,
     "hashes": {
       "example-pcm16-44k1-stereo.wav": [
-        "9d29413f76b86294537c0f00c535588e",
-        "19b761b51cbb2e52da1033f38def33b0"
+        "55f20ed0a1e9cefb5fc7973c0218276a",
+        "9d066a7f9e3434f428dfbd9be1e38f01"
       ],
       "gaplesstest_m-f32-96k.wav": [
         "8702d8fad6339a046b0be45f943e609d"
@@ -307,7 +307,7 @@
         "83a32e69d817aa1a3190920ed65e1896"
       ],
       "sweep-pcm16-22k05.wav": [
-        "aed16c6007342531b35c911fb7cdc5f4"
+        "463409a09403d9360ba4d0ba6e06a5f9"
       ]
     }
   }
